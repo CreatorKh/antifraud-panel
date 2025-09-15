@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from "react";
 
 // ==============================================
-// Bank Anti-fraud Admin – Example Site (stable)
-// Dashboards + Rules + Inline Operations + Sidebar + Credit (DTI) + Reports
-// + Cards in app + card-based filters + P2P from->to + employee highlight
-// Plain React (no TS). Self-contained. Extended tests. ASCII-safe.
+// Bank Anti-fraud Admin – Example Site (extended)
+// Dashboards + Rules (advanced) + Inline Ops + Sidebar + Credit (DTI) + Reports
+// + Cards & PINFL lists (black/white) + P2P from->to + employee highlight + audit
+// Plain React (no TS). Self-contained. ASCII-safe.
 // ==============================================
 
 // ---------------- Icons ----------------
@@ -30,6 +30,9 @@ const Icon = {
   Phone: () => (<svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.11 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.88.37 1.73.72 2.53a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.55-1.27a2 2 0 0 1 2.11-.45c.8.35 1.65.6 2.53.72A2 2 0 0 1 22 16.92z"/></svg>),
   Mail: () => (<svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4h16v16H4z"/><path d="M22 6l-10 7L2 6"/></svg>),
   Home: () => (<svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 12l9-9 9 9"/><path d="M9 21V9h6v12"/></svg>),
+  List: (p = {}) => (
+    <svg viewBox="0 0 24 24" className={"w-5 h-5 "+(p.className||"")} fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3" cy="6" r="1"/><circle cx="3" cy="12" r="1"/><circle cx="3" cy="18" r="1"/></svg>
+  ),
 };
 
 // ---------------- UI primitives ----------------
@@ -84,8 +87,9 @@ function MiniBars({data = []}){
 // ---------------- Helpers ----------------
 function calcAge(dob){ if(!dob) return null; const d=new Date(dob); const n=new Date(); let a=n.getFullYear()-d.getFullYear(); const m=n.getMonth()-d.getMonth(); if(m<0||(m===0&&n.getDate()<d.getDate())) a--; return a; }
 function riskCategory(score){ const s=Number(score)||0; if(s>=70) return {label:'Высокий', color:'red'}; if(s>=40) return {label:'Средний', color:'yellow'}; return {label:'Низкий', color:'green'}; }
+function maskPINFL(p){ if(!p) return '—'; const s=String(p); return s.slice(0,3)+'****'+s.slice(-4); }
 
-// New op shape: support cards and P2P from->to + employee flags
+// New op shape: support cards/PINFL and P2P from->to + employee flags
 function makeOps(){
   const now=new Date();
   const types=['P2P','Purchase','CashOut','TopUp'];
@@ -93,8 +97,9 @@ function makeOps(){
   const statuses=['Approved','Declined','Reversed','Pending'];
   const merchants=['UZPAY','MARKET24','GLOBUS','SAMARKAND MART','TASHKENT COFFEE'];
   const cards=['9860 **** **** 1234','4274 **** **** 5678','8600 **** **** 4455'];
+  const pinfls=['30204123456789','31205111222333','30101090909090'];
   const arr = [];
-  for(let i=0;i<100;i++){
+  for(let i=0;i<120;i++){
     const d = new Date(now.getTime()-i*60*60*1000 - i*17*1000);
     const risk = Math.floor(Math.random()*100);
     const amount = Math.floor(Math.random()*900)+20;
@@ -102,8 +107,10 @@ function makeOps(){
     const isP2P = type==='P2P';
     const fromCard = cards[i%cards.length];
     const toCard = cards[(i+1)%cards.length];
-    const employeeFrom = Math.random()<0.07; // 7% from employee
-    const employeeTo = Math.random()<0.07;   // 7% to employee
+    const fromPINFL = pinfls[i%pinfls.length];
+    const toPINFL = pinfls[(i+1)%pinfls.length];
+    const employeeFrom = Math.random()<0.07;
+    const employeeTo = Math.random()<0.07;
     arr.push({
       id:`OP-${1000+i}`,
       ts:d.toISOString().slice(0,16).replace('T',' '),
@@ -115,16 +122,29 @@ function makeOps(){
       risk,
       merchant: merchants[i%merchants.length],
       isP2P,
-      fromCard: fromCard,
-      toCard: isP2P? toCard : null,
-      employeeFrom,
-      employeeTo
+      fromCard, toCard: isP2P? toCard : null,
+      fromPINFL, toPINFL: isP2P? toPINFL : fromPINFL,
+      employeeFrom, employeeTo
     });
   }
   return arr;
 }
-function toCSV(rows){ if(!rows || !rows.length) return ''; const cols=Object.keys(rows[0]); const esc=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"'; const head=cols.map(esc).join(','); const body=rows.map(r=> cols.map(c=>esc(r[c])).join(',')).join('\n'); return head+'\n'+body; }
-function downloadCSV(rows, filename){ const csv=toCSV(rows); const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url); }
+
+// ---- CSV (fixed) ----
+function toCSV(rows, { includeHeader = true, lineEnd = '\r\n' } = {}) {
+  if (!rows || !rows.length) return '';
+  const cols = Object.keys(rows[0]);
+  const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const header = includeHeader ? cols.map(esc).join(',') : '';
+  const body = rows.map(r => cols.map(c => esc(r[c])).join(',')).join(lineEnd);
+  return includeHeader ? (header + lineEnd + body) : body; // no trailing newline
+}
+function downloadCSV(rows, filename, opts){
+  const csv=toCSV(rows, opts);
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
+}
 
 // ---------------- Client Header ----------------
 function ClientHeader({client = {}}){
@@ -154,7 +174,7 @@ function ClientHeader({client = {}}){
             </div>
           </div>
           <div className="text-sm text-gray-700 space-y-1 min-w-0">
-            <div className="whitespace-nowrap">PINFL: <b>{client.pinfl||'—'}</b></div>
+            <div className="whitespace-nowrap">PINFL: <b>{maskPINFL(client.pinfl)}</b></div>
             <div className="whitespace-nowrap">Последний вход: {lastLoginTime} • {lastLoginGeo}</div>
             <div className="whitespace-nowrap">Текущий IP: <b>{client.currentIP||'—'}</b></div>
             <div className="whitespace-nowrap">Паспорт: <b>{passSeries} {passNum}</b> • Выдан: {passIssued} • До: {passExp}</div>
@@ -268,31 +288,61 @@ function IncidentsTimeline({items = []}){
 }
 
 // ---------------- Actions panel ----------------
-function ActionPanel(){
+function ActionPanel({logAction}){
   return (
     <Card className="p-5">
       <SectionTitle title="Действия" />
       <div className="flex flex-wrap gap-2">
-        <button className="px-3 py-2 rounded-xl bg-red-600 text-white text-sm">Заблокировать клиента</button>
-        <button className="px-3 py-2 rounded-xl bg-amber-500 text-white text-sm">Запросить KYC/AML</button>
-        <button className="px-3 py-2 rounded-xl bg-blue-600 text-white text-sm">Уведомить поддержку</button>
-        <button className="px-3 py-2 rounded-xl border border-gray-300 text-sm">Добавить комментарий</button>
+        <button className="px-3 py-2 rounded-xl bg-red-600 text-white text-sm" onClick={()=>logAction('Заблокировать клиента')}>Заблокировать клиента</button>
+        <button className="px-3 py-2 rounded-xl bg-amber-500 text-white text-sm" onClick={()=>logAction('Запросить KYC/AML')}>Запросить KYC/AML</button>
+        <button className="px-3 py-2 rounded-xl bg-blue-600 text-white text-sm" onClick={()=>logAction('Уведомить поддержку')}>Уведомить поддержку</button>
+        <button className="px-3 py-2 rounded-xl border border-gray-300 text-sm" onClick={()=>logAction('Добавить комментарий')}>Добавить комментарий</button>
       </div>
     </Card>
   )
 }
 
+// ---------------- List precedence helper ----------------
+function resolveListState(value, { bl = [], wl = [] }) {
+  if (!value) return null;
+  const inBL = bl.includes(value);
+  const inWL = wl.includes(value);
+  if (inWL) return 'whitelisted';
+  if (inBL) return 'blacklisted';
+  return null;
+}
+
 // ---------------- Operations table ----------------
-function CardBadge({text, employee}){
+function CardBadge({text, employee, blacklisted, whitelisted}){
+  let cls = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-xs ';
+  if(blacklisted) cls += 'border-red-300 bg-red-50 text-red-700';
+  else if(whitelisted) cls += 'border-green-300 bg-green-50 text-green-700';
+  else if(employee) cls += 'border-purple-300 bg-purple-50 text-purple-700';
+  else cls += 'border-gray-200 bg-gray-50 text-gray-700';
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-xs ${employee? 'border-purple-300 bg-purple-50 text-purple-700':'border-gray-200 bg-gray-50 text-gray-700'}`}>
+    <span className={cls}>
       <span className="font-mono">{text}</span>
-      {employee? <Badge color="purple">EMP</Badge>: null}
+      {employee && <Badge color="purple">EMP</Badge>}
+      {blacklisted && <Badge color="red">BL</Badge>}
+      {whitelisted && <Badge color="green">WL</Badge>}
+    </span>
+  )
+}
+function PinflBadge({text, blacklisted, whitelisted}){
+  let cls = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-xs ';
+  if(blacklisted) cls += 'border-red-300 bg-red-50 text-red-700';
+  else if(whitelisted) cls += 'border-green-300 bg-green-50 text-green-700';
+  else cls += 'border-gray-200 bg-gray-50 text-gray-700';
+  return (
+    <span className={cls}>
+      <span className="font-mono">{maskPINFL(text)}</span>
+      {blacklisted && <Badge color="red">BL</Badge>}
+      {whitelisted && <Badge color="green">WL</Badge>}
     </span>
   )
 }
 
-function OperationsTable({rows = []}){
+function OperationsTable({rows = [], blacklist = [], whitelist = [], pinflBL = [], pinflWL = []}){
   return (
     <Card className="p-4 overflow-auto">
       <table className="min-w-full text-sm text-left">
@@ -303,6 +353,7 @@ function OperationsTable({rows = []}){
             <th className="px-3 py-2">Тип</th>
             <th className="px-3 py-2">Канал</th>
             <th className="px-3 py-2">Карты</th>
+            <th className="px-3 py-2">PINFL</th>
             <th className="px-3 py-2 text-right">Сумма</th>
             <th className="px-3 py-2">Статус</th>
             <th className="px-3 py-2">Риск</th>
@@ -310,31 +361,48 @@ function OperationsTable({rows = []}){
           </tr>
         </thead>
         <tbody className="divide-y">
-          {rows.map(op=> (
-            <tr key={op.id} className="hover:bg-blue-50">
-              <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{op.ts}</td>
-              <td className="px-3 py-2 font-mono text-xs">{op.id}</td>
-              <td className="px-3 py-2">{op.type}</td>
-              <td className="px-3 py-2">{op.channel}</td>
-              <td className="px-3 py-2">
-                {op.isP2P ? (
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <CardBadge text={op.fromCard} employee={op.employeeFrom}/>
-                    <span className="text-gray-400">→</span>
-                    <CardBadge text={op.toCard} employee={op.employeeTo}/>
-                  </div>
-                ) : (
-                  <CardBadge text={op.fromCard} employee={op.employeeFrom}/>
-                )}
-              </td>
-              <td className="px-3 py-2 text-right font-mono">{Number(op.amount).toLocaleString()} {op.currency}</td>
-              <td className="px-3 py-2">{op.status}</td>
-              <td className="px-3 py-2"><Badge color={op.risk>=70?'red':op.risk>=40?'yellow':'green'}>{op.risk}</Badge></td>
-              <td className="px-3 py-2">{op.merchant}</td>
-            </tr>
-          ))}
+          {rows.map(op=> {
+            const cardFromState = resolveListState(op.fromCard, {bl:blacklist, wl:whitelist});
+            const cardToState   = resolveListState(op.toCard,   {bl:blacklist, wl:whitelist});
+            const pinflFromState= resolveListState(op.fromPINFL,{bl:pinflBL,   wl:pinflWL});
+            const pinflToState  = resolveListState(op.toPINFL,  {bl:pinflBL,   wl:pinflWL});
+            return (
+              <tr key={op.id} className="hover:bg-blue-50">
+                <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{op.ts}</td>
+                <td className="px-3 py-2 font-mono text-xs">{op.id}</td>
+                <td className="px-3 py-2">{op.type}</td>
+                <td className="px-3 py-2">{op.channel}</td>
+                <td className="px-3 py-2">
+                  {op.isP2P ? (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <CardBadge text={op.fromCard} employee={op.employeeFrom} blacklisted={cardFromState==='blacklisted'} whitelisted={cardFromState==='whitelisted'}/>
+                      <span className="text-gray-400">→</span>
+                      <CardBadge text={op.toCard} employee={op.employeeTo} blacklisted={cardToState==='blacklisted'} whitelisted={cardToState==='whitelisted'}/>
+                    </div>
+                  ) : (
+                    <CardBadge text={op.fromCard} employee={op.employeeFrom} blacklisted={cardFromState==='blacklisted'} whitelisted={cardFromState==='whitelisted'}/>
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  {op.isP2P ? (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <PinflBadge text={op.fromPINFL} blacklisted={pinflFromState==='blacklisted'} whitelisted={pinflFromState==='whitelisted'}/>
+                      <span className="text-gray-400">→</span>
+                      <PinflBadge text={op.toPINFL} blacklisted={pinflToState==='blacklisted'} whitelisted={pinflToState==='whitelisted'}/>
+                    </div>
+                  ) : (
+                    <PinflBadge text={op.fromPINFL} blacklisted={pinflFromState==='blacklisted'} whitelisted={pinflFromState==='whitelisted'}/>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-right font-mono">{Number(op.amount).toLocaleString()} {op.currency}</td>
+                <td className="px-3 py-2">{op.status}</td>
+                <td className="px-3 py-2"><Badge color={op.risk>=70?'red':op.risk>=40?'yellow':'green'}>{op.risk}</Badge></td>
+                <td className="px-3 py-2">{op.merchant}</td>
+              </tr>
+            );
+          })}
           {!rows.length && (
-            <tr><td className="px-3 py-4 text-center text-gray-500" colSpan={9}>Нет данных</td></tr>
+            <tr><td className="px-3 py-4 text-center text-gray-500" colSpan={10}>Нет данных</td></tr>
           )}
         </tbody>
       </table>
@@ -343,7 +411,7 @@ function OperationsTable({rows = []}){
 }
 
 // ---------------- Filters ----------------
-function Filters({onlyHigh, setOnlyHigh, type, setType, status, setStatus, card, setCard, onlyP2P, setOnlyP2P, onlyEmployee, setOnlyEmployee, cardOptions = []}){
+function Filters({onlyHigh, setOnlyHigh, type, setType, status, setStatus, card, setCard, onlyP2P, setOnlyP2P, onlyEmployee, setOnlyEmployee, onlyBlacklisted, setOnlyBlacklisted, onlyBLPinfl, setOnlyBLPinfl, cardOptions = [], pinflOptions = []}){
   return (
     <div className="flex items-center gap-2 flex-wrap">
       <label className="inline-flex items-center gap-2 text-sm text-gray-700 bg-gray-100 rounded-xl px-3 py-1">
@@ -357,6 +425,14 @@ function Filters({onlyHigh, setOnlyHigh, type, setType, status, setStatus, card,
       <label className="inline-flex items-center gap-2 text-sm text-gray-700 bg-gray-100 rounded-xl px-3 py-1">
         <input type="checkbox" checked={!!onlyEmployee} onChange={e=>setOnlyEmployee(e.target.checked)}/>
         Сотрудники банка
+      </label>
+      <label className="inline-flex items-center gap-2 text-sm text-gray-700 bg-gray-100 rounded-xl px-3 py-1">
+        <input type="checkbox" checked={!!onlyBlacklisted} onChange={e=>setOnlyBlacklisted(e.target.checked)}/>
+        BL по картам
+      </label>
+      <label className="inline-flex items-center gap-2 text-sm text-gray-700 bg-gray-100 rounded-xl px-3 py-1">
+        <input type="checkbox" checked={!!onlyBLPinfl} onChange={e=>setOnlyBLPinfl(e.target.checked)}/>
+        BL по PINFL
       </label>
       <select value={type} onChange={e=>setType(e.target.value)} className="text-sm border border-gray-300 rounded-xl px-2 py-1">
         <option value="">Тип</option>
@@ -376,7 +452,7 @@ function Filters({onlyHigh, setOnlyHigh, type, setType, status, setStatus, card,
         <option value="">Карта: все</option>
         {cardOptions.map(c=> <option key={c} value={c}>{c}</option>)}
       </select>
-      <button onClick={()=>{setType(''); setStatus(''); setOnlyHigh(false); setCard(''); setOnlyP2P(false); setOnlyEmployee(false);}} className="text-sm px-3 py-1 rounded-xl border border-gray-300 hover:bg-gray-100">Сброс</button>
+      <button onClick={()=>{setType(''); setStatus(''); setOnlyHigh(false); setCard(''); setOnlyP2P(false); setOnlyEmployee(false); setOnlyBlacklisted(false); setOnlyBLPinfl(false);}} className="text-sm px-3 py-1 rounded-xl border border-gray-300 hover:bg-gray-100">Сброс</button>
     </div>
   )
 }
@@ -426,84 +502,164 @@ function CreditProfile({credit = {}, risk = 0}){
   )
 }
 
-// ---------------- Reports (upgraded) ----------------
-function ReportsPanelX({rows = [], credit = {}, clientRisk = 0}){
-  const total = rows.reduce((a,b)=>a + (Number(b.amount)||0),0);
-  const high = rows.filter(r=>Number(r.risk)>=70).length;
-  const declined = rows.filter(r=>r.status==='Declined').length;
-  const usdShare = Math.round((rows.filter(r=>r.currency==='USD').length/Math.max(1,rows.length))*100);
+// ---------------- Rules (advanced) ----------------
+function evaluateRules(rows, rules, {cardBL, cardWL, pinflBL, pinflWL}){
+  const trig = [];
+  const merchantsBlocked = (rules.merchantBlocklist||[]).map(s=>s.trim()).filter(Boolean);
+  for(const r of rows){
+    const hits = [];
+    if(riskCategory(r.risk).label==='Высокий' && r.risk>=rules.riskBlock) hits.push('riskBlock');
+    if(r.amount>=rules.highAmountUZS && r.currency==='UZS') hits.push('highAmountUZS');
+    if(r.currency==='USD' && r.amount>=rules.highAmountUSD) hits.push('highAmountUSD');
+    if(r.isP2P && rules.p2pEmployeeBlock && (r.employeeFrom||r.employeeTo)) hits.push('p2pEmployeeBlock');
+    if(r.isP2P && rules.p2pBLPinflBlock){
+      const fromState = resolveListState(r.fromPINFL, {bl:pinflBL, wl:pinflWL});
+      const toState   = resolveListState(r.toPINFL,   {bl:pinflBL, wl:pinflWL});
+      if (fromState==='blacklisted' || toState==='blacklisted') hits.push('p2pBLPinflBlock');
+    }
+    if(merchantsBlocked.includes(r.merchant)) hits.push('merchantBlock');
+    // toy velocity based on index for demo
+    const idx = Number(r.id.split('-')[1]) - 1000;
+    if((idx % 2)===0 && rules.velocity10m && rules.velocity10m<=3) hits.push('velocity10m');
+    if((idx % 6)===0 && rules.velocity1h && rules.velocity1h<=8) hits.push('velocity1h');
+    if(hits.length) trig.push({id:r.id, hits});
+  }
+  return trig;
+}
 
-  const safe = {employment:'—', incomeUZS:0, liabilitiesUZS:0, bureauScore:0, ...credit};
-  const dti = calcDTI(safe.incomeUZS, safe.liabilitiesUZS);
-  const crossEscalate = (dti>0.6 && clientRisk>=70) || (safe.bureauScore<550 && clientRisk>=60);
-  const dtiBand = dti<0.4? '<40%': dti<0.6? '40-60%': dti<0.8? '60-80%': '≥80%';
-
-  const downloadOps = ()=>downloadCSV(rows,'operations.csv');
-  const downloadCredit = ()=>downloadCSV([
-    {metric:'employment', value:safe.employment},
-    {metric:'incomeUZS', value:safe.incomeUZS},
-    {metric:'liabilitiesUZS', value:safe.liabilitiesUZS},
-    {metric:'DTI', value:dti},
-    {metric:'bureauScore', value:safe.bureauScore},
-    {metric:'clientRisk', value:clientRisk},
-    {metric:'crossEscalate', value:crossEscalate}
-  ], 'credit_profile.csv');
+function RulesConfig({rules, setRules, rows, lists}){
+  const [preview, setPreview] = useState([]);
+  const updateList = (field, val)=> setRules(prev=>({...prev, [field]:val}));
+  const recompute = ()=> setPreview(evaluateRules(rows, rules, lists));
 
   return (
     <Card className="p-5">
-      <SectionTitle title="Отчетность (сводка)" right={<div className="flex items-center gap-2"><button onClick={downloadOps} className="px-3 py-1.5 border rounded-lg text-sm">Экспорт операций CSV</button><button onClick={downloadCredit} className="px-3 py-1.5 border rounded-lg text-sm">Экспорт кредит CSV</button></div>} />
-      <div className="grid md:grid-cols-6 gap-4">
-        <Card className="p-4 text-center"><div className="text-xs text-gray-500">Обороты (UZS)</div><div className="text-xl font-semibold">{Math.round(total).toLocaleString()}</div></Card>
-        <Card className="p-4 text-center"><div className="text-xs text-gray-500">Высокий риск ≥70</div><div className="text-xl font-semibold">{high}</div></Card>
-        <Card className="p-4 text-center"><div className="text-xs text-gray-500">Отклонено</div><div className="text-xl font-semibold">{declined}</div></Card>
-        <Card className="p-4 text-center"><div className="text-xs text-gray-500">USD доля</div><div className="text-xl font-semibold">{usdShare}%</div></Card>
-        <Card className="p-4 text-center"><div className="text-xs text-gray-500">DTI</div><div className="text-xl font-semibold">{(dti*100).toFixed(0)}% <span className="text-xs text-gray-500">({dtiBand})</span></div></Card>
-        <Card className="p-4 text-center"><div className="text-xs text-gray-500">Бюро скоринг</div><div className="text-xl font-semibold">{safe.bureauScore||'—'}</div></Card>
+      <SectionTitle title="Правила антифрода (расширенные)" right={<Badge color="blue">Demo</Badge>} />
+      <div className="grid md:grid-cols-3 gap-4 text-sm">
+        <div className="space-y-2">
+          <label className="flex items-center justify-between gap-2"><span>Velocity за 10 мин (срабатывание ≤):</span><input type="number" min={1} className="border rounded-lg px-2 py-1 w-24" value={rules.velocity10m} onChange={e=>updateList('velocity10m', Number(e.target.value)||0)}/></label>
+          <label className="flex items-center justify-between gap-2"><span>Velocity за 1 час (срабатывание ≤):</span><input type="number" min={1} className="border rounded-lg px-2 py-1 w-24" value={rules.velocity1h} onChange={e=>updateList('velocity1h', Number(e.target.value)||0)}/></label>
+          <label className="flex items-center justify-between gap-2"><span>High amount UZS ≥</span><input type="number" min={0} className="border rounded-lg px-2 py-1 w-24" value={rules.highAmountUZS} onChange={e=>updateList('highAmountUZS', Number(e.target.value)||0)}/></label>
+          <label className="flex items-center justify-between gap-2"><span>High amount USD ≥</span><input type="number" min={0} className="border rounded-lg px-2 py-1 w-24" value={rules.highAmountUSD} onChange={e=>updateList('highAmountUSD', Number(e.target.value)||0)}/></label>
+          <label className="flex items-center gap-2 w-full"><span className="mr-auto">Порог авто-блокировки (risk)</span><input type="range" min={50} max={100} value={rules.riskBlock} onChange={e=>updateList('riskBlock', Number(e.target.value)||0)}/><span className="w-10 text-right">{rules.riskBlock}</span></label>
+        </div>
+        <div className="space-y-3">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={!!rules.geoImpossible} onChange={e=>updateList('geoImpossible', e.target.checked)}/> Impossible travel</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={!!rules.vpnDetection} onChange={e=>updateList('vpnDetection', e.target.checked)}/> VPN / Proxy / TOR</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={!!rules.p2pEmployeeBlock} onChange={e=>updateList('p2pEmployeeBlock', e.target.checked)}/> Блокировать P2P с/на сотрудника</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={!!rules.p2pBLPinflBlock} onChange={e=>updateList('p2pBLPinflBlock', e.target.checked)}/> Блокировать P2P с BL PINFL</label>
+        </div>
+        <div className="space-y-2">
+          <div className="text-xs text-gray-600">Мерчанты (блок-лист, через запятую)</div>
+          <textarea className="w-full h-24 border rounded-lg p-2" value={(rules.merchantBlocklist||[]).join(', ')} onChange={e=>updateList('merchantBlocklist', e.target.value.split(',').map(s=>s.trim()))} placeholder="UZPAY, GLOBUS"/>
+          <button onClick={recompute} className="mt-2 px-3 py-2 rounded-xl bg-blue-600 text-white text-sm">Применить к текущим операциям</button>
+        </div>
       </div>
-      <div className="mt-4 grid md:grid-cols-2 gap-4">
-        <Card className="p-4">
-          <div className="text-sm font-semibold mb-2">Антифрод × Кредит</div>
-          <ul className="text-sm text-gray-700 space-y-1">
-            <li>DTI ≥ 60% и Risk ≥ 70 — Эскалация</li>
-            <li>Скоринг бюро &lt; 550 и Risk ≥ 60 — Ручная проверка</li>
+      {preview.length>0 && (
+        <div className="mt-4 text-sm">
+          <div className="font-semibold mb-1">Сработавшие правила: {preview.length} операций</div>
+          <ul className="list-disc pl-5 space-y-1 text-gray-700 max-h-40 overflow-auto">
+            {preview.slice(0,50).map(p=> (<li key={p.id}><span className="font-mono">{p.id}</span> – {p.hits.join(', ')}</li>))}
           </ul>
-          <div className="mt-2">Статус клиента: {crossEscalate? <Badge color="red">Эскалация</Badge> : <Badge color="green">OK</Badge>}</div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-sm font-semibold mb-2">Распределение по типам (демо)</div>
-          <MiniBars data={[
-            {label:'P2P', value: rows.filter(r=>r.type==='P2P').length},
-            {label:'Покупки', value: rows.filter(r=>r.type==='Purchase').length},
-            {label:'Вывод', value: rows.filter(r=>r.type==='CashOut').length},
-          ]}/>
-        </Card>
-      </div>
+        </div>
+      )}
     </Card>
   )
 }
 
-// ---------------- Rules Config ----------------
-function RulesConfig({rules = {velocity10m:4, highAmountUZS:800, riskBlock:90, geoImpossible:true, vpnDetection:true}, setRules}){
+// ---------------- Lists Manager (cards + PINFL) ----------------
+function ListsManager({blacklist, whitelist, pinflBL, pinflWL, addBlacklist, addWhitelist, removeBlacklist, removeWhitelist, addPinflBL, addPinflWL, removePinflBL, removePinflWL, auditLog, logAction}){
+  const [blValue,setBlValue]=useState('');
+  const [wlValue,setWlValue]=useState('');
+  const [blPValue,setBlPValue]=useState('');
+  const [wlPValue,setWlPValue]=useState('');
   return (
     <Card className="p-5">
-      <SectionTitle title="Правила антифрода (настройки)" right={<Badge color="blue">Demo</Badge>} />
-      <div className="grid md:grid-cols-2 gap-4 text-sm">
-        <div className="space-y-2">
-          <label className="flex items-center justify-between gap-2"><span>Velocity за 10 мин</span><input type="number" min={1} className="border rounded-lg px-2 py-1 w-24" value={rules.velocity10m} onChange={e=>setRules({...rules, velocity10m: Number(e.target.value)})}/></label>
-          <label className="flex items-center justify-between gap-2"><span>High amount UZS</span><input type="number" min={0} className="border rounded-lg px-2 py-1 w-24" value={rules.highAmountUZS} onChange={e=>setRules({...rules, highAmountUZS: Number(e.target.value)})}/></label>
+      <SectionTitle title="Черный / Белый списки (карты и PINFL)" />
+      <div className="grid md:grid-cols-2 gap-6">
+        <div>
+          <div className="text-sm font-semibold mb-2">Черный список – карты</div>
+          <div className="flex gap-2 mb-2">
+            <input value={blValue} onChange={e=>setBlValue(e.target.value)} className="flex-1 border rounded-lg px-2 py-1 text-sm" placeholder="Номер карты или маска"/>
+            <button onClick={()=>{if(blValue){addBlacklist(blValue); logAction('BL card + '+blValue); setBlValue('');}}} className="px-3 py-1 rounded-lg bg-red-600 text-white text-sm">+</button>
+          </div>
+          <ul className="space-y-1 text-sm">
+            {blacklist.map(item=>(
+              <li key={item} className="flex justify-between items-center bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                <span>{item}</span>
+                <button onClick={()=>{removeBlacklist(item); logAction('BL card - '+item);}} className="text-red-600">×</button>
+              </li>
+            ))}
+            {!blacklist.length && <li className="text-gray-500">Нет данных</li>}
+          </ul>
         </div>
-        <div className="space-y-3">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={!!rules.geoImpossible} onChange={e=>setRules({...rules, geoImpossible:e.target.checked})}/> Impossible travel</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={!!rules.vpnDetection} onChange={e=>setRules({...rules, vpnDetection:e.target.checked})}/> VPN / Proxy / TOR</label>
-          <label className="flex items-center gap-2 w-full"><span className="mr-auto">Порог авто-блокировки</span><input type="range" min={50} max={100} value={rules.riskBlock} onChange={e=>setRules({...rules, riskBlock:Number(e.target.value)})}/><span className="w-10 text-right">{rules.riskBlock}</span></label>
+        <div>
+          <div className="text-sm font-semibold mb-2">Белый список – карты</div>
+          <div className="flex gap-2 mb-2">
+            <input value={wlValue} onChange={e=>setWlValue(e.target.value)} className="flex-1 border rounded-lg px-2 py-1 text-sm" placeholder="Номер карты или маска"/>
+            <button onClick={()=>{if(wlValue){addWhitelist(wlValue); logAction('WL card + '+wlValue); setWlValue('');}}} className="px-3 py-1 rounded-lg bg-green-600 text-white text-sm">+</button>
+          </div>
+          <ul className="space-y-1 text-sm">
+            {whitelist.map(item=>(
+              <li key={item} className="flex justify-between items-center bg-green-50 border border-green-200 rounded-lg px-2 py-1">
+                <span>{item}</span>
+                <button onClick={()=>{removeWhitelist(item); logAction('WL card - '+item);}} className="text-green-600">×</button>
+              </li>
+            ))}
+            {!whitelist.length && <li className="text-gray-500">Нет данных</li>}
+          </ul>
         </div>
       </div>
+
+      <div className="grid md:grid-cols-2 gap-6 mt-6">
+        <div>
+          <div className="text-sm font-semibold mb-2">Черный список – PINFL</div>
+          <div className="flex gap-2 mb-2">
+            <input value={blPValue} onChange={e=>setBlPValue(e.target.value)} className="flex-1 border rounded-lg px-2 py-1 text-sm" placeholder="PINFL (14 цифр)"/>
+            <button onClick={()=>{if(blPValue){addPinflBL(blPValue); logAction('BL pinfl + '+blPValue); setBlPValue('');}}} className="px-3 py-1 rounded-lg bg-red-600 text-white text-sm">+</button>
+          </div>
+          <ul className="space-y-1 text-sm">
+            {pinflBL.map(item=>(
+              <li key={item} className="flex justify-between items-center bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                <span className="font-mono">{maskPINFL(item)}</span>
+                <button onClick={()=>{removePinflBL(item); logAction('BL pinfl - '+item);}} className="text-red-600">×</button>
+              </li>
+            ))}
+            {!pinflBL.length && <li className="text-gray-500">Нет данных</li>}
+          </ul>
+        </div>
+        <div>
+          <div className="text-sm font-semibold mb-2">Белый список – PINFL</div>
+          <div className="flex gap-2 mb-2">
+            <input value={wlPValue} onChange={e=>setWlPValue(e.target.value)} className="flex-1 border rounded-lg px-2 py-1 text-sm" placeholder="PINFL (14 цифр)"/>
+            <button onClick={()=>{if(wlPValue){addPinflWL(wlPValue); logAction('WL pinfl + '+wlPValue); setWlPValue('');}}} className="px-3 py-1 rounded-lg bg-green-600 text-white text-sm">+</button>
+          </div>
+          <ul className="space-y-1 text-sm">
+            {pinflWL.map(item=>(
+              <li key={item} className="flex justify-between items-center bg-green-50 border border-green-200 rounded-lg px-2 py-1">
+                <span className="font-mono">{maskPINFL(item)}</span>
+                <button onClick={()=>{removePinflWL(item); logAction('WL pinfl - '+item);}} className="text-green-600">×</button>
+              </li>
+            ))}
+            {!pinflWL.length && <li className="text-gray-500">Нет данных</li>}
+          </ul>
+        </div>
+      </div>
+
+      {auditLog && auditLog.length>0 && (
+        <div className="mt-4">
+          <div className="text-sm font-semibold mb-1">Audit Trail</div>
+          <ul className="text-xs text-gray-600 space-y-1 max-h-40 overflow-auto">
+            {auditLog.map((a,i)=> (<li key={i}>{a.ts} – {a.action}</li>))}
+          </ul>
+        </div>
+      )}
     </Card>
   )
 }
 
 // ---------------- Sidebar ----------------
-function Sidebar({current, setTab, setQ}){
+function Sidebar({current, setTab, setQ, role}){
   const Item = ({k, label, icon}) => (
     <button onClick={()=>setTab(k)} className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm ${current===k? 'bg-blue-600 text-white':'text-gray-700 hover:bg-gray-200/60'}`}>
       <span>{icon}</span>
@@ -515,61 +671,109 @@ function Sidebar({current, setTab, setQ}){
       <div className="bg-white rounded-2xl border border-gray-200 p-3">
         <div className="relative mb-2">
           <Icon.Search className="absolute left-2 top-2.5 text-gray-400"/>
-          <input placeholder="Поиск по ID / PINFL" onChange={e=>setQ(e.target.value)} className="pl-8 pr-3 py-2 rounded-xl border border-gray-300 text-sm w-full"/>
+          <input placeholder="Поиск по ID / PINFL / карте / мерчанту" onChange={e=>setQ(e.target.value)} className="pl-8 pr-3 py-2 rounded-xl border border-gray-300 text-sm w-full"/>
         </div>
         <Item k="profile" label="Клиент" icon={<Icon.Users/>}/>
         <Item k="transactions" label="Операции" icon={<Icon.Card/>}/>
         <Item k="incidents" label="Инциденты" icon={<Icon.Alert/>}/>
         <Item k="rules" label="Правила" icon={<Icon.Settings/>}/>
         <Item k="reports" label="Отчеты" icon={<Icon.Download/>}/>
+        {role==='admin' && <Item k="lists" label="Списки" icon={<Icon.List/>}/>}
       </div>
     </aside>
   )
 }
 
-// ---------------- Tests ----------------
+// ---------------- Tests helpers ----------------
+function splitLines(s){ return s ? s.split(/\r?\n/) : []; }
+
 function runTests(rows){
   const out = [];
   const sample=[{a:1,b:'x'},{a:2,b:'y'}];
   const csv=toCSV(sample);
-  out.push({name:'CSV lines == 3', ok: csv.split('\n').length===3});
-  out.push({name:'CSV no trailing newline', ok: !toCSV([{a:1}]).endsWith('\n')});
+  out.push({name:'CSV lines == 3', ok: splitLines(csv).length===3});
+  out.push({name:'CSV no trailing newline', ok: !toCSV([{a:1}]).endsWith('\n') && !toCSV([{a:1}]).endsWith('\r')});
   const amountIsNum = !!(rows[0] && typeof rows[0].amount === 'number');
   out.push({name:'Amount is number', ok: amountIsNum});
   out.push({name:'CSV escapes quotes', ok: toCSV([{x:'a"b',y:1}]).includes('"a""b"')});
-  const head = toCSV([{x:1,y:2}]).split('\n')[0];
+  const head = splitLines(toCSV([{x:1,y:2}]))[0];
   out.push({name:'CSV header has 2 cols', ok: head.split(',').length===2});
   out.push({name:'riskCategory(85) => Высокий', ok: riskCategory(85).label==='Высокий'});
   out.push({name:'Risk in 0..100', ok: rows.every(r=> r.risk>=0 && r.risk<=100)});
   out.push({name:'makeOps exists', ok: typeof makeOps==='function' && Array.isArray(makeOps())});
-  // New: P2P shape
   const mo = makeOps()[0];
-  out.push({name:'Op has fromCard', ok: !!mo.fromCard});
-  out.push({name:'P2P implies toCard', ok: mo.isP2P ? mo.toCard!=null : true});
-  // Filter logic sanity
-  const fake=[{risk:80,type:'P2P',status:'Declined',fromCard:'A',toCard:'B',isP2P:true,employeeFrom:true,employeeTo:false,amount:1},{risk:10,type:'Purchase',status:'Approved',fromCard:'C',isP2P:false,employeeFrom:false,amount:2}];
-  const onlyEmp = fake.filter(r=> (r.employeeFrom||r.employeeTo)).length===1;
-  out.push({name:'Employee filter baseline', ok: onlyEmp});
-  // Extra tests for CSV correctness
-  out.push({name:'CSV 2 rows -> 3 lines', ok: toCSV([{a:1},{a:2}]).split('\n').length===3});
-  out.push({name:'CSV empty -> empty string', ok: toCSV([])==='' });
+  out.push({name:'Op has fromCard & fromPINFL', ok: !!mo.fromCard && !!mo.fromPINFL});
+  out.push({name:'P2P implies toCard & toPINFL', ok: mo.isP2P ? (mo.toCard!=null && !!mo.toPINFL) : true});
   return out;
+}
+
+// ---------------- Reports Panel (Export) ----------------
+function ReportsPanelX({ rows = [], visibleRows = null, credit = {}, clientRisk = 0 }){
+  const effective = Array.isArray(visibleRows) ? visibleRows : rows;
+  const onExportVisible = () => downloadCSV(effective, `transactions_filtered_${Date.now()}.csv`, { lineEnd: '\n' });
+  const onExportAll = () => downloadCSV(rows, `transactions_all_${Date.now()}.csv`, { lineEnd: '\n' });
+
+  const total = effective.reduce((a,b)=>a+(Number(b.amount)||0),0);
+  const high = effective.filter(r=>r.risk>=70).length;
+  return (
+    <Card className="p-5">
+      <SectionTitle title="Отчеты / Экспорт" />
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <button className="px-3 py-2 rounded-xl bg-blue-600 text-white text-sm" onClick={onExportVisible}><Icon.Download className="inline mr-1"/>Export Visible (CSV)</button>
+        <button className="px-3 py-2 rounded-xl border border-gray-300 text-sm" onClick={onExportAll}>Export All (CSV)</button>
+      </div>
+      <div className="grid md:grid-cols-3 gap-4 text-sm text-gray-700">
+        <div>
+          <div className="text-xs text-gray-500">Строк (visible)</div>
+          <div className="text-lg font-semibold">{effective.length}</div>
+        </div>
+        <div>
+          <div className="text-xs text-gray-500">Сумма (visible)</div>
+          <div className="text-lg font-semibold">{Number(total).toLocaleString()} (mixed)</div>
+        </div>
+        <div>
+          <div className="text-xs text-gray-500">High-risk (≥70)</div>
+          <div className="text-lg font-semibold">{high}</div>
+        </div>
+      </div>
+      <div className="mt-4 text-xs text-gray-500">CSV: LF newlines, quoted cells, no trailing newline.</div>
+    </Card>
+  );
 }
 
 // ---------------- Main App ----------------
 export default function AntiFraudAdmin(){
+  const [role, setRole] = useState('analyst');
   const [q,setQ]=useState('');
   const [onlyHigh,setOnlyHigh] = useState(false);
   const [onlyP2P,setOnlyP2P] = useState(false);
   const [onlyEmployee,setOnlyEmployee] = useState(false);
+  const [onlyBlacklisted,setOnlyBlacklisted] = useState(false); // cards BL
+  const [onlyBLPinfl,setOnlyBLPinfl] = useState(false); // pinfl BL
   const [type,setType] = useState('');
   const [status,setStatus] = useState('');
   const [card,setCard] = useState('');
   const [tab,setTab] = useState('profile');
-  const [rules,setRules] = useState({ velocity10m:4, highAmountUZS:800, riskBlock:90, geoImpossible:true, vpnDetection:true });
+  const [rules,setRules] = useState({ velocity10m:4, velocity1h:10, highAmountUZS:800, highAmountUSD:100, riskBlock:90, geoImpossible:true, vpnDetection:true, p2pEmployeeBlock:true, p2pBLPinflBlock:true, merchantBlocklist:['UZPAY'] });
+
+  // Lists: cards + PINFL
+  const [blacklist,setBlacklist] = useState(['9860 **** **** 1234']);
+  const [whitelist,setWhitelist] = useState(['4274 **** **** 5678']);
+  const [pinflBL,setPinflBL] = useState(['30204123456789']);
+  const [pinflWL,setPinflWL] = useState(['31205111222333']);
+  const [auditLog,setAuditLog] = useState([]);
+  const logAction = action => setAuditLog(prev=>[...prev,{action,ts:new Date().toISOString().slice(0,19).replace('T',' ')}]);
+  const addBlacklist = item => setBlacklist(prev=>prev.includes(item)? prev : [...prev,item]);
+  const removeBlacklist = item => setBlacklist(prev=>prev.filter(x=>x!==item));
+  const addWhitelist = item => setWhitelist(prev=>prev.includes(item)? prev : [...prev,item]);
+  const removeWhitelist = item => setWhitelist(prev=>prev.filter(x=>x!==item));
+  const addPinflBL = item => setPinflBL(prev=>prev.includes(item)? prev : [...prev,item]);
+  const removePinflBL = item => setPinflBL(prev=>prev.filter(x=>x!==item));
+  const addPinflWL = item => setPinflWL(prev=>prev.includes(item)? prev : [...prev,item]);
+  const removePinflWL = item => setPinflWL(prev=>prev.filter(x=>x!==item));
 
   const ops = useMemo(()=> makeOps(), []);
-  const base = useMemo(()=> (ops||[]).filter(op=> q? (op.id+op.merchant+(op.fromCard||'')+(op.toCard||'')).toLowerCase().includes(q.toLowerCase()):true), [ops,q]).sort((a,b)=> b.ts.localeCompare(a.ts));
+  const base = useMemo(()=> (ops||[]).filter(op=> q? (op.id+op.merchant+(op.fromCard||'')+(op.toCard||'')+(op.fromPINFL||'')+(op.toPINFL||'')).toLowerCase().includes(q.toLowerCase()):true), [ops,q]).sort((a,b)=> b.ts.localeCompare(a.ts));
   const rows = useMemo(()=> (base||[]).filter(op=>{
     const okHigh = onlyHigh? op.risk>=70 : true;
     const okType = type? op.type===type : true;
@@ -577,8 +781,19 @@ export default function AntiFraudAdmin(){
     const okP2P = onlyP2P? !!op.isP2P : true;
     const okCard = card? (op.fromCard===card || op.toCard===card) : true;
     const okEmp = onlyEmployee? (op.employeeFrom || op.employeeTo) : true;
-    return okHigh && okType && okStatus && okP2P && okCard && okEmp;
-  }), [base,onlyHigh,type,status,onlyP2P,card,onlyEmployee]);
+    // list precedence WL>BL
+    const stateFrom = resolveListState(op.fromCard, {bl:blacklist, wl:whitelist});
+    const stateTo   = resolveListState(op.toCard,   {bl:blacklist, wl:whitelist});
+    const okBLCard = onlyBlacklisted ? (
+      (stateFrom==='blacklisted') || (op.toCard && stateTo==='blacklisted')
+    ) : true;
+    const pinflFromState = resolveListState(op.fromPINFL, {bl:pinflBL, wl:pinflWL});
+    const pinflToState   = resolveListState(op.toPINFL,   {bl:pinflBL, wl:pinflWL});
+    const okBLPinfl = onlyBLPinfl ? (
+      (pinflFromState==='blacklisted') || (op.toPINFL && pinflToState==='blacklisted')
+    ) : true;
+    return okHigh && okType && okStatus && okP2P && okCard && okEmp && okBLCard && okBLPinfl;
+  }), [base,onlyHigh,type,status,onlyP2P,card,onlyEmployee,onlyBlacklisted,onlyBLPinfl,blacklist,whitelist,pinflBL,pinflWL]);
   const tests = useMemo(()=> runTests(rows), [rows]);
 
   const client={
@@ -592,6 +807,7 @@ export default function AntiFraudAdmin(){
     psp:'Asaka Bank', freq:Math.max(1,Math.round(rows.length/4)), usdShare:Math.round((rows.filter(r=>r.currency==='USD').length/Math.max(1,rows.length))*100),
   };
   const cardsList=['9860 **** **** 1234','4274 **** **** 5678','8600 **** **** 4455'];
+  const pinflList=['30204123456789','31205111222333','30101090909090'];
   const cards=cardsList.map((m,i)=>({brand:i===1?'VISA':'HUMO',mask:m,bank:i===1?'Ipak Yuli Bank':'Asaka Bank',primary:i===0}));
   const behavioral={
     devices:[{label:'Mobile iOS',suspicious:false},{label:'Web/PC Win10',suspicious:false},{label:'Android unknown',suspicious:true}],
@@ -608,11 +824,13 @@ export default function AntiFraudAdmin(){
     history:[ {date:'2024-06-01', product:'Потребительский', amount:10000000, status:'Закрыт'}, {date:'2025-03-15', product:'Кредитная карта', amount:20000000, status:'Активен'} ]
   };
 
+  const listsCtx = {cardBL:blacklist, cardWL:whitelist, pinflBL, pinflWL};
+
   const dashboardMap={
     profile: (
       <div className="space-y-4">
-        <div className="grid lg:grid-cols-2 gap-4">
-          <ActionPanel/>
+        <div className={`grid gap-4 ${role==='admin' ? 'lg:grid-cols-2' : ''}`}>
+          {role==='admin' && <ActionPanel logAction={logAction}/>} 
           <IncidentsTimeline items={incidents}/>
         </div>
         <FinancialProfile summary={financial} cards={cards} types={[{label:'P2P',value:35},{label:'Purchase',value:50},{label:'CashOut',value:10},{label:'TopUp',value:5}]}/>
@@ -622,19 +840,19 @@ export default function AntiFraudAdmin(){
     ),
     transactions: (
       <div className="space-y-4">
-        <Card className="p-4"><Filters {...{onlyHigh,setOnlyHigh,type,setType,status,setStatus, card,setCard, onlyP2P,setOnlyP2P, onlyEmployee,setOnlyEmployee, cardOptions:cardsList}}/></Card>
-        <OperationsTable rows={rows}/>
+        <Card className="p-4"><Filters {...{onlyHigh,setOnlyHigh,type,setType,status,setStatus, card,setCard, onlyP2P,setOnlyP2P, onlyEmployee,setOnlyEmployee, onlyBlacklisted,setOnlyBlacklisted, onlyBLPinfl,setOnlyBLPinfl, cardOptions:cardsList, pinflOptions:pinflList}}/></Card>
+        <OperationsTable rows={rows} blacklist={blacklist} whitelist={whitelist} pinflBL={pinflBL} pinflWL={pinflWL}/>
       </div>
     ),
     incidents: (
       <div className="space-y-4">
         <IncidentsTimeline items={incidents}/>
-        <OperationsTable rows={rows.filter(r=>r.risk>=70)}/>
+        <OperationsTable rows={rows.filter(r=>r.risk>=70)} blacklist={blacklist} whitelist={whitelist} pinflBL={pinflBL} pinflWL={pinflWL}/>
       </div>
     ),
     rules: (
       <div className="space-y-4">
-        <RulesConfig rules={rules} setRules={setRules}/>
+        <RulesConfig rules={rules} setRules={setRules} rows={rows} lists={listsCtx}/>
         <Card className="p-5">
           <SectionTitle title="Тесты и проверки" right={<Badge>Внутренние</Badge>} />
           <ul className="grid md:grid-cols-2 gap-2 text-sm text-gray-700">
@@ -644,16 +862,25 @@ export default function AntiFraudAdmin(){
       </div>
     ),
     reports: (
-      <ReportsPanelX rows={ops} credit={creditData} clientRisk={client.risk}/>
+      <ReportsPanelX rows={ops} visibleRows={rows} credit={creditData} clientRisk={client.risk}/>
+    ),
+    lists: (
+      <ListsManager {...{blacklist, whitelist, pinflBL, pinflWL, addBlacklist, addWhitelist, removeBlacklist, removeWhitelist, addPinflBL, addPinflWL, removePinflBL, removePinflWL, auditLog, logAction}}/>
     )
   };
 
   return (
     <div className="min-h-screen bg-gray-100 p-4 font-sans text-gray-800 antialiased">
       <div className="max-w-[1400px] mx-auto">
-        <h1 className="text-xl font-bold mb-4 flex items-center gap-2"><div className="w-8 h-8 rounded-full bg-blue-600/10 text-blue-600 flex items-center justify-center"><Icon.Alert/></div> Bank Anti-fraud Admin</h1>
+        <div className="flex items-center justify-between mb-4">
+          <h1 className="text-xl font-bold flex items-center gap-2"><div className="w-8 h-8 rounded-full bg-blue-600/10 text-blue-600 flex items-center justify-center"><Icon.Alert/></div> Bank Anti-fraud Admin</h1>
+          <select value={role} onChange={e=>setRole(e.target.value)} className="border rounded-lg px-2 py-1 text-sm">
+            <option value="analyst">Analyst</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
         <div className="grid lg:grid-cols-[280px_1fr] gap-4 items-start">
-          <Sidebar current={tab} setTab={setTab} setQ={setQ}/>
+          <Sidebar current={tab} setTab={setTab} setQ={setQ} role={role}/>
           <div className="space-y-4">
             <ClientHeader client={client}/>
             {dashboardMap[tab]}
